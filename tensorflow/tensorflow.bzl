@@ -24,6 +24,7 @@ load(
     "if_mkl_ml",
     "if_mkldnn_aarch64_acl",
     "if_mkldnn_openmp",
+    "if_onednn_async",
     "onednn_v3_define",
 )
 load("//tensorflow:tf_version.bzl", "TF_VERSION")
@@ -280,6 +281,13 @@ def if_not_mobile(a):
         "//conditions:default": a,
     })
 
+def if_not_tflite_converter(if_true, if_false = []):
+    """Include deps if not tflite_converter."""
+    return select({
+        clean_dep("//tensorflow:tflite_converter"): if_false,
+        "//conditions:default": if_true,
+    })
+
 # Config setting selector used when building for products
 # which requires restricted licenses to be avoided.
 def if_not_mobile_or_arm_or_macos_or_lgpl_restricted(a):
@@ -464,6 +472,7 @@ def tf_copts(
         # Enable additional ops (e.g., ops with non-NHWC data layout) and
         # optimizations for Intel builds using oneDNN if configured
         if_enable_mkl(["-DENABLE_MKL"]) +
+        if_onednn_async(["-DENABLE_ONEDNN_ASYNC"]) +
         if_mkldnn_openmp(["-DENABLE_ONEDNN_OPENMP"]) +
         onednn_v3_define() +
         if_mkldnn_aarch64_acl(["-DDNNL_AARCH64_USE_ACL=1"]) +
@@ -1544,6 +1553,9 @@ def tf_gen_op_wrapper_py(
     py_deps = [clean_dep("//tensorflow/python/framework:for_generated_wrappers_v2")]
     if extra_py_deps:
         py_deps += extra_py_deps
+    kwargs = {}
+    if py_lib_rule == _plain_py_library:
+        kwargs["strict_deps"] = False
     py_lib_rule(
         name = generated_target_name,
         srcs = [out],
@@ -1556,6 +1568,7 @@ def tf_gen_op_wrapper_py(
         tags = ["avoid_dep"],
         compatible_with = compatible_with,
         testonly = testonly,
+        **kwargs
     )
 
 # Define a bazel macro that creates cc_test for tensorflow.
@@ -2638,6 +2651,8 @@ def py_test(
         )
     else:
         _make_tags_mutable(kwargs)
+        if test_rule == _plain_py_test:
+            kwargs["strict_deps"] = False
         test_rule(
             deps = select({
                 "//conditions:default": deps,

@@ -13167,8 +13167,7 @@ class SlicedPrefetchTest : public MemorySpaceAssignmentTestBase {
     absl::flat_hash_map<const HloInstruction*, Chunk> slices_to_chunks;
     std::optional<Chunk> result_chunk = std::nullopt;
 
-    for (const std::pair<HloPosition, Chunk>& position_chunk_pair :
-         assignments.chunks()) {
+    for (const auto& position_chunk_pair : assignments.chunks()) {
       if (position_chunk_pair.first.instruction == sliced_copy_result) {
         if (result_chunk.has_value()) {
           return FailedPrecondition(
@@ -14095,8 +14094,7 @@ ENTRY main {
   ASSERT_EQ(p2_slice_dones.size(), 2);
   std::vector<int64_t> p2_slice_offsets;
   for (const HloInstruction* i : p2_slice_dones) {
-    for (const std::pair<HloPosition, Chunk>& position_chunk_pair :
-         assignments->chunks()) {
+    for (const auto& position_chunk_pair : assignments->chunks()) {
       if (position_chunk_pair.first.instruction == i) {
         p2_slice_offsets.push_back(position_chunk_pair.second.offset);
       }
@@ -15684,7 +15682,7 @@ ENTRY entry {
   memory_space_options.reserved_bytes_for_block_prefetches = 48;
   memory_space_options.max_outstanding_block_prefetches = 10;
 
-  absl::flat_hash_set<HloPosition> block_prefetched_positions;
+  std::vector<HloPosition> block_prefetched_positions;
   TF_ASSERT_OK_AND_ASSIGN(auto alias_analysis,
                           HloAliasAnalysis::Run(module.get(), &alias_info_));
   const HloModule& hlo_module = alias_analysis->dataflow_analysis().module();
@@ -15707,7 +15705,7 @@ ENTRY entry {
                       << buffer->ToString();
               continue;
             }
-            block_prefetched_positions.insert(value->defining_position());
+            block_prefetched_positions.push_back(value->defining_position());
           }
         });
   }
@@ -16485,6 +16483,133 @@ ENTRY entry {
       /*module=*/module.get(), /*instruction_names=*/sliced_prefetch_uses,
       /*operand_index=*/0,
       /*operand_opcode=*/HloOpcode::kAsyncDone,
+      /*operand_memory_space=*/kAlternateMemorySpace);
+}
+
+TEST_F(MemorySpaceAssignmentTest, TestBlockPrefetchingUsesInsideConditional) {
+  absl::string_view hlo_string = R"hlo(
+HloModule module, is_scheduled=true
+
+true_computation {
+  p2 = (f32[2,3]{1,0}) parameter(0)
+  gte0 = f32[2,3]{1,0} get-tuple-element(p2), index=0
+  negate3 = f32[2,3]{1,0} negate(gte0)
+  ROOT negate4 = f32[2,3]{1,0} negate(negate3)
+}
+
+false_computation {
+  p3 = (f32[2,3]{1,0}) parameter(0)
+  gte1 = f32[2,3]{1,0} get-tuple-element(p3), index=0
+  negate5 = f32[2,3]{1,0} negate(gte1)
+  ROOT negate6 = f32[2,3]{1,0} negate(negate5)
+}
+
+ENTRY entry {
+  p0 = f32[2,3]{1,0} parameter(0)
+  p1 = pred[] parameter(1)
+  negate0 = f32[2,3]{1,0} negate(p0)
+  negate1 = f32[2,3]{1,0} negate(negate0)
+  negate2 = f32[2,3]{1,0} negate(negate1)
+  tuple = (f32[2,3]{1,0}) tuple(p0)
+  cond = f32[2,3]{1,0} conditional(p1, tuple, tuple), true_computation=true_computation, false_computation=false_computation
+  ROOT add0 = f32[2,3]{1,0} add(cond, negate2)
+})hlo";
+  TF_ASSERT_OK_AND_ASSIGN(std::unique_ptr<VerifiedHloModule> module,
+                          ParseAndReturnVerifiedModule(hlo_string));
+  Options memory_space_options = DefaultMemorySpaceOptions();
+  memory_space_options.max_size_in_bytes = 24;
+  memory_space_options.reserved_bytes_for_block_prefetches = 24;
+  memory_space_options.max_outstanding_block_prefetches = 10;
+  memory_space_options.max_outstanding_prefetches = 0;
+
+  memory_space_options.block_prefetched_positions = GetHloPositions(
+      /*module=*/module.get(),
+      /*instruction_names=*/{"p0"});
+
+  XLA_VLOG_LINES(1, "Before MSA: \n" + module->ToString());
+  AssignMemorySpaceUsingCostAnalysis(module.get(),
+                                     std::move(memory_space_options));
+  XLA_VLOG_LINES(1, "After MSA: \n" + module->ToString());
+
+  CheckOperandOpcodeAndMemorySpaceForInstructionNames(
+      /*module=*/module.get(), /*instruction_names=*/{"negate0"},
+      /*operand_index=*/0,
+      /*operand_opcode=*/HloOpcode::kCopyDone,
+      /*operand_memory_space=*/kAlternateMemorySpace);
+
+  CheckOperandOpcodeAndMemorySpaceForInstructionNames(
+      /*module=*/module.get(), /*instruction_names=*/{"negate3", "negate5"},
+      /*operand_index=*/0,
+      /*operand_opcode=*/HloOpcode::kGetTupleElement,
+      /*operand_memory_space=*/kAlternateMemorySpace);
+}
+
+TEST_F(MemorySpaceAssignmentTest,
+       TestExplicitPrefetchingUsesInsideConditional) {
+  absl::string_view hlo_string = R"hlo(
+HloModule module, is_scheduled=true
+
+true_computation {
+  p2 = (f32[2,3]{1,0}) parameter(0)
+  gte0 = f32[2,3]{1,0} get-tuple-element(p2), index=0
+  negate3 = f32[2,3]{1,0} negate(gte0)
+  ROOT negate4 = f32[2,3]{1,0} negate(negate3)
+}
+
+false_computation {
+  p3 = (f32[2,3]{1,0}) parameter(0)
+  gte1 = f32[2,3]{1,0} get-tuple-element(p3), index=0
+  negate5 = f32[2,3]{1,0} negate(gte1)
+  ROOT negate6 = f32[2,3]{1,0} negate(negate5)
+}
+
+ENTRY entry {
+  p0 = f32[2,3]{1,0} parameter(0)
+  p1 = pred[] parameter(1)
+
+  prefetch_start_param0 = (f32[2,3]{1,0}, s32[]{:T(128)S(2)}) custom-call(p0), custom_call_target="tpu_custom_call"
+  gte_param0_0 = f32[2,3]{1,0} get-tuple-element(prefetch_start_param0), index=0
+  gte_param0_1 = s32[]{:T(128)S(2)} get-tuple-element(prefetch_start_param0), index=1
+  prefetch_done_param0 = f32[2,3]{1,0} custom-call(p0, gte_param0_0, gte_param0_1), custom_call_target="tpu_custom_call", output_to_operand_aliasing={{}: (1, {})}
+  
+  negate0 = f32[2,3]{1,0} negate(prefetch_done_param0)
+  negate1 = f32[2,3]{1,0} negate(negate0)
+  negate2 = f32[2,3]{1,0} negate(negate1)
+  tuple = (f32[2,3]{1,0}) tuple(prefetch_done_param0)
+  cond = f32[2,3]{1,0} conditional(p1, tuple, tuple), true_computation=true_computation, false_computation=false_computation
+  ROOT add0 = f32[2,3]{1,0} add(cond, negate2)
+})hlo";
+  TF_ASSERT_OK_AND_ASSIGN(std::unique_ptr<VerifiedHloModule> module,
+                          ParseAndReturnVerifiedModule(hlo_string));
+  Options memory_space_options = DefaultMemorySpaceOptions();
+  memory_space_options.max_size_in_bytes = 24;
+  memory_space_options.reserved_bytes_for_block_prefetches = 24;
+  memory_space_options.max_outstanding_block_prefetches = 10;
+  memory_space_options.max_outstanding_prefetches = 0;
+
+  std::vector<CustomCallPrefetchInfo> custom_call_prefetch_instructions = {
+      {"p0", "prefetch_start_param0", "prefetch_done_param0"}};
+
+  memory_space_options.hlo_position_to_custom_call_prefetch_details =
+      GetCustomCallPrefetchDetailsMap(/*module=*/module.get(),
+                                      /*custom_call_prefetch_instructions=*/
+                                      custom_call_prefetch_instructions);
+
+  XLA_VLOG_LINES(1, "Before MSA: \n" + module->ToString());
+  AssignMemorySpaceUsingCostAnalysis(module.get(),
+                                     std::move(memory_space_options));
+  XLA_VLOG_LINES(1, "After MSA: \n" + module->ToString());
+
+  CheckOperandOpcodeAndMemorySpaceForInstructionNames(
+      /*module=*/module.get(), /*instruction_names=*/{"negate0"},
+      /*operand_index=*/0,
+      /*operand_opcode=*/HloOpcode::kCustomCall,
+      /*operand_memory_space=*/kAlternateMemorySpace);
+
+  CheckOperandOpcodeAndMemorySpaceForInstructionNames(
+      /*module=*/module.get(), /*instruction_names=*/{"negate3", "negate5"},
+      /*operand_index=*/0,
+      /*operand_opcode=*/HloOpcode::kGetTupleElement,
       /*operand_memory_space=*/kAlternateMemorySpace);
 }
 

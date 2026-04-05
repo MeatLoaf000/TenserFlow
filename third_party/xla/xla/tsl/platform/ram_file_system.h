@@ -130,7 +130,8 @@ class RamFileSystem : public FileSystem {
     auto fname = StripSchemePrefix(fname_);
 
     if (fs_.find(fname) == fs_.end()) {
-      return absl::NotFoundError("");
+      return absl::NotFoundError(
+          absl::StrCat("Could not open ", fname_, " for reading."));
     }
     if (fs_[fname] == nullptr) {
       return absl::InvalidArgumentError(
@@ -187,7 +188,7 @@ class RamFileSystem : public FileSystem {
     return absl::UnimplementedError("");
   }
 
-  absl::Status FileExists(const std::string& fname_,
+  absl::Status FileExists(absl::string_view fname_,
                           TransactionToken* token) override {
     FileStatistics stat;
     auto fname = StripSchemePrefix(fname_);
@@ -359,18 +360,18 @@ class RamFileSystem : public FileSystem {
     return ret;
   }
 
-  bool StartsWith(std::string s, std::string prefix) {
+  bool StartsWith(absl::string_view s, absl::string_view prefix) {
     return absl::StartsWith(s, prefix);
   }
 
-  std::string StripPrefix(std::string s, std::string prefix) {
+  std::string StripPrefix(absl::string_view s, absl::string_view prefix) {
     if (absl::StartsWith(s, prefix)) {
-      return s.erase(0, prefix.size());
+      s.remove_prefix(prefix.size());
     }
-    return s;
+    return std::string(s);
   }
 
-  std::string StripSchemePrefix(std::string name) {
+  std::string StripSchemePrefix(absl::string_view name) {
     std::string s = StripPrefix(name, scheme_);
     if (*(s.rbegin()) == '/') {
       s.pop_back();

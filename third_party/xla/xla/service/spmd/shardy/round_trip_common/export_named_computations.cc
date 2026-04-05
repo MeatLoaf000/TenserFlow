@@ -42,7 +42,6 @@ limitations under the License.
 #include "shardy/dialect/sdy/ir/constants.h"
 #include "shardy/dialect/sdy/ir/dialect.h"
 #include "shardy/dialect/sdy/ir/utils.h"
-#include "xla/mlir_hlo/mhlo/IR/hlo_ops.h"
 #include "xla/service/spmd/shardy/constants.h"
 #include "xla/service/spmd/shardy/utils.h"
 
@@ -62,25 +61,33 @@ using ::mlir::SymbolUserMap;
 using ::mlir::func::CallOp;
 using ::mlir::func::FuncOp;
 
+using ::mlir::sdy::getFuncResultShardings;
 using ::mlir::sdy::kShardingAttr;
 using ::mlir::sdy::ManualAxesAttr;
 using ::mlir::sdy::NamedComputationOp;
 using ::mlir::sdy::TensorShardingPerValueAttr;
 
-using ComputationKey = std::tuple<StringRef, TensorShardingPerValueAttr,
-                                  TensorShardingPerValueAttr, ManualAxesAttr>;
+struct NamedComputationWithCount {
+  NamedComputationOp namedComputationOp;
+  int64_t callSiteCount;
+};
 
 StringAttr createFuncOp(NamedComputationOp namedComputationOp,
                         mlir::IRRewriter& rewriter, SymbolTable& symbolTable,
                         std::optional<TensorShardingPerValueAttr> inShardings,
                         std::optional<TensorShardingPerValueAttr> outShardings,
                         ManualAxesAttr manualAxesAttr) {
-  auto funcOp = FuncOp::create(
+  FuncOp funcOp = FuncOp::create(
       rewriter, namedComputationOp.getLoc(), namedComputationOp.getName(),
       rewriter.getFunctionType(namedComputationOp.getBody().getArgumentTypes(),
                                namedComputationOp.getResultTypes()),
       rewriter.getStringAttr("private"),
       /*argAttrs=*/ArrayAttr(), /*resultAttrs=*/ArrayAttr());
+  funcOp->setAttr(mlir::sdy::kOriginalFuncName,
+                  namedComputationOp.getNameAttr());
+  if (manualAxesAttr) {
+    funcOp->setAttr(kManualAxes, manualAxesAttr);
+  }
 
   rewriter.setInsertionPointToStart(funcOp->getBlock());
   mlir::sdy::inlineRegionAndConvertTerminatorOp<mlir::func::ReturnOp>(
@@ -108,29 +115,52 @@ StringAttr createFuncOp(NamedComputationOp namedComputationOp,
   return symbolTable.insert(funcOp);
 }
 
-StringAttr createFuncOpOrGetFromCache(
-    NamedComputationOp namedComputationOp,
-    llvm::SmallDenseMap<ComputationKey, StringAttr>& funcCache,
-    mlir::IRRewriter& rewriter, SymbolTable& symbolTable,
-    ManualAxesAttr manualAxesAttr,
-    std::optional<TensorShardingPerValueAttr> inShardings,
-    std::optional<TensorShardingPerValueAttr> outShardings,
-    bool dedupFunctionsFully) {
-  ComputationKey key = {
-      namedComputationOp.getName(),
-      dedupFunctionsFully ? TensorShardingPerValueAttr()
-                          : inShardings.value_or(TensorShardingPerValueAttr()),
-      dedupFunctionsFully ? TensorShardingPerValueAttr()
-                          : outShardings.value_or(TensorShardingPerValueAttr()),
-      manualAxesAttr};
-  if (auto it = funcCache.find(key); it != funcCache.end()) {
-    return it->second;
-  }
-  StringAttr funcSymName =
-      createFuncOp(namedComputationOp, rewriter, symbolTable, inShardings,
-                   outShardings, manualAxesAttr);
-  funcCache.try_emplace(key, funcSymName);
-  return funcSymName;
+void exportNamedComputations(ModuleOp moduleOp, SymbolTable& symbolTable) {
+  mlir::Block& moduleBlock = moduleOp.getRegion().front();
+
+  // NOTE: The walk needs to be in post order, which is the default order, to
+  // account for nested named computations.
+  moduleOp.walk([&](NamedComputationOp namedComputationOp) {
+    mlir::IRRewriter rewriter(namedComputationOp);
+    rewriter.setInsertionPointToEnd(&moduleBlock);
+
+    ManualAxesAttr manualAxesAttr =
+        namedComputationOp->getAttrOfType<ManualAxesAttr>(kManualAxes);
+    std::optional<TensorShardingPerValueAttr> inShardings =
+        namedComputationOp.getInShardings();
+    std::optional<TensorShardingPerValueAttr> outShardings =
+        namedComputationOp.getOutShardings();
+    if (manualAxesAttr) {
+      CHECK(!manualAxesAttr.empty());
+      CHECK(inShardings.has_value());
+      CHECK(outShardings.has_value());
+    }
+    StringAttr funcSymName =
+        createFuncOp(namedComputationOp, rewriter, symbolTable, inShardings,
+                     outShardings, manualAxesAttr);
+
+    // Replace the `NamedComputationOp` with a `CallOp`.
+    rewriter.setInsertionPoint(namedComputationOp);
+    mlir::SmallVector<NamedAttribute> callOpAttrs(
+        namedComputationOp->getDiscardableAttrs());
+    auto callOp = rewriter.replaceOpWithNewOp<CallOp>(
+        namedComputationOp, namedComputationOp.getResultTypes(), funcSymName,
+        namedComputationOp.getOperands());
+    callOp->setAttrs(callOpAttrs);
+    if (manualAxesAttr) {
+      callOp->setAttr(kManualAxes, manualAxesAttr);
+    }
+
+    FuncOp funcOp = symbolTable.lookup<FuncOp>(funcSymName);
+    // Copy the func output shardings to the call op.
+    if (TensorShardingPerValueAttr funcResultShardings =
+            getFuncResultShardings(funcOp, symbolTable);
+        funcResultShardings || outShardings) {
+      mlir::sdy::setShardings(
+          callOp, outShardings ? *outShardings
+                               : getFullyClosedLike(funcResultShardings));
+    }
+  });
 }
 
 // Converts a `NamedComputationOp` into a `CallOp`.
@@ -140,148 +170,12 @@ class ExportNamedComputationsPass
  public:
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ExportNamedComputationsPass)
 
-  explicit ExportNamedComputationsPass(bool dedupFunctionsFully) {
-    this->dedupFunctionsFully = dedupFunctionsFully;
-  }
-
-  ExportNamedComputationsPass() = default;
-
-  explicit ExportNamedComputationsPass(
-      const ExportNamedComputationsPass& other) {
-    this->dedupFunctionsFully = other.dedupFunctionsFully;
-  }
-
   void runOnOperation() final {
     ModuleOp moduleOp = getOperation();
     SymbolTableCollection symbolTableCollection;
+
     SymbolTable& symbolTable = symbolTableCollection.getSymbolTable(moduleOp);
-    mlir::Block& moduleBlock = moduleOp.getRegion().front();
-    llvm::SmallDenseMap<ComputationKey, StringAttr> funcCache;
-
-    if (dedupFunctionsFully) {
-      using FuncNameKey = std::pair<StringRef, ManualAxesAttr>;
-      llvm::SmallDenseMap<ComputationKey, int64_t> funcCallSiteCounts;
-      llvm::SmallDenseMap<FuncNameKey, std::pair<NamedComputationOp, int64_t>>
-          funcToNamedComputations;
-      // TODO(enver): Instead of a SmallDenseMap and a separate SmallVector to
-      // guarantee a deterministic iteration order, consider using
-      // llvm::MapVector.
-      // Required to iterate on functions in a deterministic order.
-      llvm::SmallVector<FuncNameKey> funcNames;
-      moduleOp.walk([&](NamedComputationOp namedComputationOp) {
-        ManualAxesAttr manualAxesAttr =
-            namedComputationOp->getAttrOfType<ManualAxesAttr>(kManualAxes);
-        ComputationKey key = {namedComputationOp.getName(),
-                              namedComputationOp.getInShardings().value_or(
-                                  TensorShardingPerValueAttr()),
-                              namedComputationOp.getOutShardings().value_or(
-                                  TensorShardingPerValueAttr()),
-                              manualAxesAttr};
-        const int64_t callSiteCount = funcCallSiteCounts[key]++;
-        FuncNameKey funcNameKey =
-            std::pair(namedComputationOp.getName(), manualAxesAttr);
-        if (auto [it, inserted] = funcToNamedComputations.try_emplace(
-                funcNameKey, namedComputationOp, callSiteCount);
-            !inserted) {
-          auto& [cachedNamedComputationOp, cachedCallSiteCount] = it->second;
-          if (callSiteCount > cachedCallSiteCount) {
-            cachedNamedComputationOp = namedComputationOp;
-            cachedCallSiteCount = callSiteCount;
-          }
-        } else {  // inserted is true.
-          funcNames.push_back(funcNameKey);
-        }
-      });
-
-      for (FuncNameKey funcNameKey : funcNames) {
-        auto& [namedComputationOp, callSiteCount] =
-            funcToNamedComputations.find(funcNameKey)->second;
-        mlir::IRRewriter rewriter(namedComputationOp);
-        rewriter.setInsertionPointToEnd(&moduleBlock);
-        ManualAxesAttr manualAxesAttr =
-            namedComputationOp->getAttrOfType<ManualAxesAttr>(kManualAxes);
-        StringAttr funcSymName =
-            createFuncOp(namedComputationOp, rewriter, symbolTable,
-                         namedComputationOp.getInShardings(),
-                         namedComputationOp.getOutShardings(), manualAxesAttr);
-        funcCache.try_emplace(
-            ComputationKey{namedComputationOp.getName(),
-                           TensorShardingPerValueAttr(),
-                           TensorShardingPerValueAttr(), manualAxesAttr},
-            funcSymName);
-      }
-    }
-
-    // NOTE: The walk needs to be in post order, which is the default order, to
-    // account for nested named computations.
-    moduleOp.walk([&](NamedComputationOp namedComputationOp) {
-      mlir::IRRewriter rewriter(namedComputationOp);
-      rewriter.setInsertionPointToEnd(&moduleBlock);
-
-      ManualAxesAttr manualAxesAttr =
-          namedComputationOp->getAttrOfType<ManualAxesAttr>(kManualAxes);
-      std::optional<TensorShardingPerValueAttr> inShardings =
-          namedComputationOp.getInShardings();
-      std::optional<TensorShardingPerValueAttr> outShardings =
-          namedComputationOp.getOutShardings();
-      if (manualAxesAttr) {
-        CHECK(!manualAxesAttr.empty());
-        CHECK(inShardings.has_value());
-        CHECK(outShardings.has_value());
-      }
-      StringAttr funcSymName = createFuncOpOrGetFromCache(
-          namedComputationOp, funcCache, rewriter, symbolTable, manualAxesAttr,
-          inShardings, outShardings, dedupFunctionsFully);
-
-      // Replace the `NamedComputationOp` with a `CallOp`.
-      rewriter.setInsertionPoint(namedComputationOp);
-      mlir::SmallVector<NamedAttribute> callOpAttrs(
-          namedComputationOp->getDiscardableAttrs());
-      auto callOp = rewriter.replaceOpWithNewOp<CallOp>(
-          namedComputationOp, namedComputationOp.getResultTypes(), funcSymName,
-          namedComputationOp.getOperands());
-      callOp->setAttrs(callOpAttrs);
-
-      // Copy the func output shardings to the call op.
-      FuncOp funcOp = symbolTable.lookup<FuncOp>(funcSymName);
-      if (TensorShardingPerValueAttr funcResultShardings =
-              getFuncResultShardings(callOp, funcOp, symbolTable);
-          funcResultShardings) {
-        mlir::sdy::setShardings(callOp, funcResultShardings);
-        if (outShardings.has_value()) {
-          for (auto [funcResultSharding, outSharding, result] : llvm::zip_equal(
-                   funcResultShardings.getShardings(),
-                   outShardings->getShardings(), callOp.getResults())) {
-            if (!funcResultSharding.isEquivalent(outSharding)) {
-              rewriter.setInsertionPointAfterValue(result);
-              auto copyOp =
-                  mlir::mhlo::CopyOp::create(rewriter, result.getLoc(), result);
-              mlir::sdy::setShardings(copyOp, outSharding);
-              rewriter.replaceAllUsesExcept(result, copyOp, copyOp);
-            }
-          }
-        }
-        if (manualAxesAttr) {
-          callOp->setAttr(kManualAxes, manualAxesAttr);
-        }
-      }
-    });
-
-    // Drop uncalled inlineable manual computation funcs.
-    // TODO(enver): Drop generically, not just inlined manual computation funcs.
-    llvm::SmallVector<FuncOp> uncalledInlineableManualComputationFuncs;
-    SymbolUserMap symbolUserMap(symbolTableCollection, moduleOp);
-    for (FuncOp funcOp : moduleOp.getOps<FuncOp>()) {
-      if (StringRef funcSymName = funcOp.getName();
-          funcSymName.contains(kInlineableManualComputationFuncName) &&
-          symbolUserMap.useEmpty(funcOp)) {
-        uncalledInlineableManualComputationFuncs.push_back(funcOp);
-      }
-    }
-    // TODO(enver): Erase directly without collecting on a vector.
-    for (FuncOp funcOp : uncalledInlineableManualComputationFuncs) {
-      symbolTable.erase(funcOp);
-    }
+    exportNamedComputations(moduleOp, symbolTable);
   }
 
   StringRef getArgument() const override {
@@ -296,24 +190,14 @@ class ExportNamedComputationsPass
   }
 
   void getDependentDialects(mlir::DialectRegistry& registry) const final {
-    registry.insert<mlir::sdy::SdyDialect, mlir::mhlo::MhloDialect>();
+    registry.insert<mlir::sdy::SdyDialect>();
   }
-
-  Option<bool> dedupFunctionsFully{
-      *this, "dedup-functions-fully",
-      llvm::cl::desc(
-          "If true, regardless of the input and output shardings of functions, "
-          "it keeps one callee function for each caller function. The default "
-          "is false, meaning it will deduplicate only if the input and output "
-          "shardings are the same."),
-      llvm::cl::init(false)};
 };
 
 }  // namespace
 
-std::unique_ptr<mlir::Pass> createExportNamedComputationsPass(
-    bool dedupFunctionsFully) {
-  return std::make_unique<ExportNamedComputationsPass>(dedupFunctionsFully);
+std::unique_ptr<mlir::Pass> createExportNamedComputationsPass() {
+  return std::make_unique<ExportNamedComputationsPass>();
 }
 
 void registerExportNamedComputationsPass() {

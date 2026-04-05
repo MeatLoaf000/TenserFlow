@@ -19,12 +19,14 @@ cc_library(
     compatible_with = get_compatible_with_portable(),
     deps = [
         "//xla:status_macros",
+        "//xla/pjrt:maybe_owning_mlir_module",
         "//xla/pjrt:mlir_to_hlo",
         "//xla/python/ifrt",
         "//xla/tsl/framework/mlir:status_scoped_diagnostic_handler",
         "//xla/tsl/platform:errors",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:str_format",
         "@com_google_absl//absl/strings:string_view",
         "@highwayhash",
         "@highwayhash//:arch_specific",
@@ -42,6 +44,7 @@ xla_cc_test(
     srcs = ["hlo_program_test.cc"],
     deps = [
         ":hlo_program",
+        "//xla/pjrt:maybe_owning_mlir_module",
         "//xla/pjrt:mlir_to_hlo",
         "//xla/tsl/platform:statusor",
         "@com_google_absl//absl/status:statusor",
