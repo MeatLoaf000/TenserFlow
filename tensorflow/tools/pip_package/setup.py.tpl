@@ -1,3 +1,4 @@
+
 # Copyright 2015 The TensorFlow Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,36 +14,29 @@
 # limitations under the License..
 # ==============================================================================
 """TensorFlow is an open source machine learning framework for everyone.
-
 [![Python](https://img.shields.io/pypi/pyversions/tensorflow.svg?style=plastic)](https://badge.fury.io/py/tensorflow)
 [![PyPI](https://badge.fury.io/py/tensorflow.svg)](https://badge.fury.io/py/tensorflow)
-
 TensorFlow is an open source software library for high performance numerical
 computation. Its flexible architecture allows easy deployment of computation
 across a variety of platforms (CPUs, GPUs, TPUs), and from desktops to clusters
 of servers to mobile and edge devices.
-
 Originally developed by researchers and engineers from the Google Brain team
 within Google's AI organization, it comes with strong support for machine
 learning and deep learning and the flexible numerical computation core is used
 across many other scientific domains. TensorFlow is licensed under [Apache
 2.0](https://github.com/tensorflow/tensorflow/blob/master/LICENSE).
 """
-
 import datetime
 import fnmatch
 import os
 import platform
 import re
 import sys
-
 from setuptools import Command
 from setuptools import find_namespace_packages
 from setuptools import setup
 from setuptools.command.install import install as InstallCommandBase
 from setuptools.dist import Distribution
-
-
 # A genrule //tensorflow/tools/pip_package:setup_py replaces dummy string by
 # by the data provided in //tensorflow/tf_version.bzl.
 # The version suffix can be set by passing the build parameters
@@ -53,10 +47,9 @@ from setuptools.dist import Distribution
 # For pip, we will remove all '-' characters from this string, and use the
 # result for pip.
 _VERSION = '0.0.0'
-
 cuda_version = 0  # placeholder
+cuda_major_version = ''  # placeholder
 cuda_wheel_suffix = ''  # placeholder
-
 nvidia_cublas_version = ''  # placeholder
 nvidia_cuda_cupti_version = ''  # placeholder
 nvidia_cuda_nvcc_version = ''  # placeholder
@@ -69,22 +62,18 @@ nvidia_nccl_version = ''  # placeholder
 nvidia_nvjitlink_version = ''  # placeholder
 nvidia_cuda_nvrtc_version = ''  # placeholder
 nvidia_curand_version = ''  # placeholder
-
+nvidia_nvshmem_version = ''  # placeholder
 # We use the same setup.py for all tensorflow_* packages and for the nightly
 # equivalents (tf_nightly_*). The package is controlled from the argument line
 # when building the pip package.
 project_name = 'tensorflow'
 if os.environ.get('project_name', None):
   project_name = os.environ['project_name']
-
 collaborator_build = os.environ.get('collaborator_build', False)
-
-
 # Returns standard if a tensorflow-* package is being built, and nightly if a
 # tf_nightly-* package is being built.
 def standard_or_nightly(standard, nightly):
   return nightly if 'tf_nightly' in project_name else standard
-
 # All versions of TF need these packages. We indicate the widest possible range
 # of package releases possible to be as up-to-date as possible as well as to
 # accomodate as many pre-installed packages as possible.
@@ -129,9 +118,7 @@ REQUIRED_PACKAGES = [
     'h5py >= 3.11.0, < 3.15.0' if sys.version_info.minor <= 13 else 'h5py ~= 3.15.1',
     'ml_dtypes >= 0.5.1, < 1.0.0',
 ]
-
 REQUIRED_PACKAGES = [p for p in REQUIRED_PACKAGES if p is not None]
-
 FAKE_REQUIRED_PACKAGES = [
     # The depedencies here below are not actually used but are needed for
     # package managers like poetry to parse as they are confused by the
@@ -139,10 +126,8 @@ FAKE_REQUIRED_PACKAGES = [
     # The entries here should be a simple duplicate of those in the collaborator
     # build section.
 ]
-
 if platform.system() == 'Linux' and platform.machine() == 'x86_64':
   REQUIRED_PACKAGES.append(FAKE_REQUIRED_PACKAGES)
-
 if collaborator_build:
   # If this is a collaborator build, then build an "installer" wheel and
   # add the collaborator packages as the only dependencies.
@@ -154,7 +139,6 @@ if collaborator_build:
       + _VERSION
       + ';platform_system=="Windows"',
   ]
-
 # Set up extra packages, which are optional sets of other Python package deps.
 # E.g. "pip install tensorflow[and-cuda]" below installs the normal TF deps,
 # plus the CUDA libraries listed.
@@ -166,12 +150,12 @@ EXTRA_PACKAGES = {
         f'nvidia-cuda-nvcc{cuda_wheel_suffix}{nvidia_cuda_nvcc_version}',
         f'nvidia-cuda-nvrtc{cuda_wheel_suffix}{nvidia_cuda_nvrtc_version}',
         f'nvidia-cuda-runtime{cuda_wheel_suffix}{nvidia_cuda_runtime_version}',
-        f'nvidia-cudnn-cu{cuda_version}{nvidia_cudnn_version}',
+        f'nvidia-cudnn-cu13{nvidia_cudnn_version}' if cuda_major_version == '13' else f'nvidia-cudnn-cu12{nvidia_cudnn_version}',
         f'nvidia-cufft{cuda_wheel_suffix}{nvidia_cufft_version}',
         f'nvidia-curand{cuda_wheel_suffix}{nvidia_curand_version}',
         f'nvidia-cusolver{cuda_wheel_suffix}{nvidia_cusolver_version}',
         f'nvidia-cusparse{cuda_wheel_suffix}{nvidia_cusparse_version}',
-        f'nvidia-nccl-cu{cuda_version}{nvidia_nccl_version}',
+        f'nvidia-nccl-cu13{nvidia_nccl_version}' if cuda_major_version == '13' else f'nvidia-nccl-cu12{nvidia_nccl_version}',
         f'nvidia-nvjitlink{cuda_wheel_suffix}{nvidia_nvjitlink_version}',
     ],
     'gcs-filesystem': [
@@ -181,9 +165,7 @@ EXTRA_PACKAGES = {
          'sys_platform=="win32" and python_version<"3.12"'),
     ]
 }
-
 DOCLINES = __doc__.split('\n')
-
 # pylint: disable=line-too-long
 CONSOLE_SCRIPTS = [
     'tflite_convert = tensorflow.lite.python.tflite_convert:main',
@@ -203,50 +185,36 @@ CONSOLE_SCRIPTS = [
 ]
 CONSOLE_SCRIPTS = [s for s in CONSOLE_SCRIPTS if s is not None]
 # pylint: enable=line-too-long
-
-
 class BinaryDistribution(Distribution):
-
   def has_ext_modules(self):
     return True
-
-
 class InstallCommand(InstallCommandBase):
   """Override the dir where the headers go."""
-
   def finalize_options(self):
     ret = InstallCommandBase.finalize_options(self)  # pylint: disable=assignment-from-no-return
     self.install_headers = os.path.join(self.install_platlib, 'tensorflow',
                                         'include')
     self.install_lib = self.install_platlib
     return ret
-
-
 class InstallHeaders(Command):
   """Override how headers are copied.
-
   The install_headers that comes with setuptools copies all files to
   the same directory. But we need the files to be in a specific directory
   hierarchy for -I <include_dir> to work correctly.
   """
   description = 'install C/C++ header files'
-
   user_options = [
       ('install-dir=', 'd', 'directory to install header files to'),
       ('force', 'f', 'force installation (overwrite existing files)'),
   ]
-
   boolean_options = ['force']
-
   def initialize_options(self):
     self.install_dir = None
     self.force = 0
     self.outfiles = []
-
   def finalize_options(self):
     self.set_undefined_options('install', ('install_headers', 'install_dir'),
                                ('force', 'force'))
-
   def mkdir_and_copy_file(self, header):
     install_dir = os.path.join(self.install_dir, os.path.dirname(header))
     # Windows platform uses "\" in path strings, the external header location
@@ -255,7 +223,6 @@ class InstallHeaders(Command):
     # Get rid of some extra intervening directories so we can have fewer
     # directories for -I
     install_dir = re.sub('/google/protobuf_archive/src', '', install_dir)
-
     # Copy external code headers into tensorflow/include.
     # A symlink would do, but the wheel file that gets created ignores
     # symlink within the directory hierarchy.
@@ -273,7 +240,6 @@ class InstallHeaders(Command):
         '/tensorflow/include/tensorflow/tsl': '/tensorflow/include/tsl',
     }
     # pylint: enable=line-too-long
-
     for location in external_header_locations:
       if location in install_dir:
         extra_dir = install_dir.replace(location,
@@ -281,44 +247,33 @@ class InstallHeaders(Command):
         if not os.path.exists(extra_dir):
           self.mkpath(extra_dir)
         self.copy_file(header, extra_dir)
-
     if not os.path.exists(install_dir):
       self.mkpath(install_dir)
     return self.copy_file(header, install_dir)
-
   def run(self):
     hdrs = self.distribution.headers
     if not hdrs:
       return
-
     self.mkpath(self.install_dir)
     for header in hdrs:
       (out, _) = self.mkdir_and_copy_file(header)
       self.outfiles.append(out)
-
   def get_inputs(self):
     return self.distribution.headers or []
-
   def get_outputs(self):
     return self.outfiles
-
-
 def find_files(pattern, root):
   """Return all the files matching pattern below root dir."""
   for dirpath, _, files in os.walk(root):
     for filename in fnmatch.filter(files, pattern):
       yield os.path.join(dirpath, filename)
-
-
 so_lib_paths = [
     i for i in os.listdir('.')
     if os.path.isdir(i) and fnmatch.fnmatch(i, '_solib_*')
 ]
-
 matches = []
 for path in so_lib_paths:
   matches.extend(['../' + x for x in find_files('*', path) if '.py' not in x])
-
 if '_tpu' in project_name:
   REQUIRED_PACKAGES.append([f'libtpu~=0.0.14'])
   CONSOLE_SCRIPTS.extend([
@@ -326,12 +281,10 @@ if '_tpu' in project_name:
       ('start_grpc_tpu_service = '
        'tensorflow.python.tools.grpc_tpu_worker_service:run'),
   ])
-
 if os.name == 'nt':
   EXTENSION_NAME = 'python/_pywrap_tensorflow_internal.pyd'
 else:
   EXTENSION_NAME = 'python/_pywrap_tensorflow_internal.so'
-
 headers = (
     list(find_files('*.proto', 'tensorflow/compiler'))
     + list(find_files('*.proto', 'tensorflow/core'))
@@ -360,7 +313,6 @@ headers = (
     + list(find_files('*', 'tensorflow/include/external/eigen_archive'))
     + list(find_files('*.h', 'tensorflow/include/external/ml_dtypes_py'))
 )
-
 # Quite a lot of setup() options are different if this is a collaborator package
 # build. We explicitly list the differences here, then unpack the dict as
 # options at the end of the call to setup() below. For what each keyword does,
@@ -392,7 +344,31 @@ else:
           'tensorflow': [EXTENSION_NAME] + matches,
       },
   }
-
+CLASSIFIERS = [
+    'Development Status :: 5 - Production/Stable',
+    # TODO(angerson) Add IFTTT when possible
+    'Intended Audience :: Developers',
+    'Intended Audience :: Education',
+    'Intended Audience :: Science/Research',
+    'License :: OSI Approved :: Apache Software License',
+    'Programming Language :: Python :: 3',
+    'Programming Language :: Python :: 3.10',
+    'Programming Language :: Python :: 3.11',
+    'Programming Language :: Python :: 3.12',
+    'Programming Language :: Python :: 3.13',
+    'Programming Language :: Python :: 3 :: Only',
+    'Topic :: Scientific/Engineering',
+    'Topic :: Scientific/Engineering :: Mathematics',
+    'Topic :: Scientific/Engineering :: Artificial Intelligence',
+    'Topic :: Software Development',
+    'Topic :: Software Development :: Libraries',
+    'Topic :: Software Development :: Libraries :: Python Modules',
+]
+if cuda_major_version:
+  CLASSIFIERS.extend([
+      f'Environment :: GPU :: NVIDIA CUDA :: {cuda_major_version}',
+      f'Environment :: GPU :: NVIDIA CUDA :: {cuda_major_version} :: {cuda_major_version}.0',
+  ])
 setup(
     name=project_name,
     version=_VERSION.replace('-', ''),
@@ -408,30 +384,10 @@ setup(
     # Add in any packaged data.
     zip_safe=False,
     # Supported Python versions
+    # Python 3.9 support was dropped in TensorFlow 2.17.
     python_requires='>=3.10',
     # PyPI package information.
-    classifiers=sorted([
-        'Development Status :: 5 - Production/Stable',
-        # TODO(angerson) Add IFTTT when possible
-        'Environment :: GPU :: NVIDIA CUDA :: 12',
-        'Environment :: GPU :: NVIDIA CUDA :: 12 :: 12.2',
-        'Intended Audience :: Developers',
-        'Intended Audience :: Education',
-        'Intended Audience :: Science/Research',
-        'License :: OSI Approved :: Apache Software License',
-        'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3.10',
-        'Programming Language :: Python :: 3.11',
-        'Programming Language :: Python :: 3.12',
-        'Programming Language :: Python :: 3.13',
-        'Programming Language :: Python :: 3 :: Only',
-        'Topic :: Scientific/Engineering',
-        'Topic :: Scientific/Engineering :: Mathematics',
-        'Topic :: Scientific/Engineering :: Artificial Intelligence',
-        'Topic :: Software Development',
-        'Topic :: Software Development :: Libraries',
-        'Topic :: Software Development :: Libraries :: Python Modules',
-    ]),
+    classifiers=sorted(CLASSIFIERS),
     license='Apache 2.0',
     keywords='tensorflow tensor machine learning',
     **collaborator_build_dependent_options

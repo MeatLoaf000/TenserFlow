@@ -671,6 +671,9 @@ py_library(
         # Import will fail, indicating no global dlopen flags
         otherwise = [],
     ),  # b/153585257
+    data = [
+        "//tensorflow/python/profiler/internal:_pywrap_profiler_plugin",
+    ],
     strict_deps = True,
     visibility = ["//visibility:public"],
     deps = [
@@ -1643,6 +1646,7 @@ pywrap_library(
         "//tensorflow:macos": False,
         "//conditions:default": True,
     }),
+    pywrap_count = 61,
     pywrap_lib_filter = ":_pywrap_lib_filter",
     starlark_only_deps = [
         "//tensorflow/compiler/mlir/python/mlir_wrapper:filecheck_wrapper",
@@ -1662,6 +1666,7 @@ pywrap_library(
         "//tensorflow/python/grappler:_pywrap_model_analyzer",
         "//tensorflow/python/util:_function_parameter_canonicalizer_binding_for_test",
     ],
+    starlark_only_pywrap_count = 16,
     visibility = ["//visibility:public"],
     deps = [
         "//tensorflow/compiler/mlir/lite/python:_pywrap_converter_api",
@@ -1724,7 +1729,9 @@ pywrap_library(
         "//tensorflow/python/util:_tf_stack",
         "//tensorflow/python/util:fast_module_type",
         "//tensorflow/python/util:pywrap_xla_ops",
-    ],
+    ] + if_oss([
+        "//tensorflow/python/profiler/internal:_pywrap_profiler_plugin",
+    ]),
 )
 
 pywrap_common_library(

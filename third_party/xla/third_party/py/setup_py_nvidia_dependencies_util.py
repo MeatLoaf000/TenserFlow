@@ -46,6 +46,7 @@ NVIDIA_WHEEL_VERSIONS_PATTERN = re.compile(r"^([a-z0-9_-]+)(\W*[0-9\.]*.*)$")
 def get_setup_py_content_with_nvidia_wheel_versions(
     setup_py_content: str, cuda_version: str, nvidia_wheel_versions_data: str
 ) -> str:
+  cuda_major = str(cuda_version).split(".")[0]
   nvidia_wheel_versions = {"12": {}, "13": {}}
   for line in nvidia_wheel_versions_data.splitlines():
     match = NVIDIA_WHEEL_VERSIONS_PATTERN.match(line)
@@ -57,16 +58,27 @@ def get_setup_py_content_with_nvidia_wheel_versions(
         wheel_name = wheel_name.replace(suffix, "") + "_version"
         nvidia_wheel_versions[version][wheel_name] = match.group(2).strip()
         break
+  if (
+      "nvidia_cuda_nvrtc_version" in nvidia_wheel_versions["12"]
+      and "nvidia_cuda_nvrtc_builtins_version"
+      not in nvidia_wheel_versions["12"]
+  ):
+    nvidia_wheel_versions["12"]["nvidia_cuda_nvrtc_builtins_version"] = (
+        nvidia_wheel_versions["12"]["nvidia_cuda_nvrtc_version"]
+    )
 
   setup_py_content = setup_py_content.replace(
       "cuda_version = 0  # placeholder", f"cuda_version = {cuda_version}"
   )
   setup_py_content = setup_py_content.replace(
+      "cuda_major_version = ''  # placeholder", f"cuda_major_version = '{cuda_major}'"
+  )
+  setup_py_content = setup_py_content.replace(
       "cuda_wheel_suffix = ''  # placeholder",
-      "cuda_wheel_suffix = '-cu12'" if cuda_version == "12" else "cuda_wheel_suffix = ''",
+      "cuda_wheel_suffix = '-cu12'" if cuda_major == "12" else "cuda_wheel_suffix = ''",
   )
   for version_name, version_value in nvidia_wheel_versions[
-      str(cuda_version)
+      str(cuda_major)
   ].items():
     setup_py_content = setup_py_content.replace(
         f"{version_name} = ''  # placeholder",
