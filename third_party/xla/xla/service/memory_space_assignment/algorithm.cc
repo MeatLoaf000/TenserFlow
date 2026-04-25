@@ -95,28 +95,6 @@ namespace xla {
 namespace memory_space_assignment {
 namespace {
 
-HloPosition GetNonTrivialSourcePosition(HloPosition position) {
-  while (position.instruction->opcode() == HloOpcode::kGetTupleElement ||
-         position.instruction->opcode() == HloOpcode::kTuple ||
-         position.instruction->opcode() == HloOpcode::kBitcast) {
-    if (position.instruction->opcode() == HloOpcode::kGetTupleElement) {
-      int64_t tuple_index = position.instruction->tuple_index();
-      position.instruction = position.instruction->mutable_operand(0);
-      position.index.push_front(tuple_index);
-    } else if (position.instruction->opcode() == HloOpcode::kTuple) {
-      if (position.index.empty()) {
-        return position;
-      }
-      int64_t tuple_index = position.index.front();
-      position.index.pop_front();
-      position.instruction = position.instruction->mutable_operand(tuple_index);
-    } else if (position.instruction->opcode() == HloOpcode::kBitcast) {
-      position.instruction = position.instruction->mutable_operand(0);
-    }
-  }
-  return position;
-}
-
 // Define a dummy chunk for chunks that will be allocated in the default memory
 // space and for keeping track of number of asynchronous copies.
 const HeapSimulator::Chunk kDummyChunk =
