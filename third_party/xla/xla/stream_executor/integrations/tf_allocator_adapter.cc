@@ -58,7 +58,7 @@ TfAllocatorAdapter::TfAllocatorAdapter(tsl::Allocator* wrapped,
       stream_(nullptr),
       min_alignment_(min_alignment) {}
 
-TfAllocatorAdapter::~TfAllocatorAdapter() {}
+TfAllocatorAdapter::~TfAllocatorAdapter() = default;
 
 absl::StatusOr<ScopedDeviceAddress<uint8_t>> TfAllocatorAdapter::Allocate(
     int device_ordinal, uint64_t size, bool retry_on_failure,
