@@ -802,6 +802,7 @@ class CacheDatasetOp::MemoryDatasetBase : public DatasetBase {
 
   absl::Status Get(OpKernelContext* ctx, int64_t index,
                    std::vector<Tensor>* out_tensors) const override {
+    TF_RETURN_IF_ERROR(CheckRandomAccessCompatible(index));
     mutex_lock l(mu_);
 
     CardinalityOptions options;
@@ -823,6 +824,7 @@ class CacheDatasetOp::MemoryDatasetBase : public DatasetBase {
 
   absl::Status Get(AnyContext ctx, int64_t index,
                    std::vector<Tensor>* out_tensors) const override {
+    TF_RETURN_IF_ERROR(CheckRandomAccessCompatible(index));
     mutex_lock l(mu_);
     if (!iterator_random_access_cache_) {
       iterator_random_access_cache_ =
