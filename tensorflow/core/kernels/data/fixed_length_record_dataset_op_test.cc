@@ -249,6 +249,60 @@ TEST_F(FixedLengthRecordDatasetOpTest, IteratorPrefix) {
       dataset_params.iterator_prefix(), iterator_prefix_params)));
 }
 
+TEST_F(FixedLengthRecordDatasetOpTest, FileSmallerThanHeaderAndFooter) {
+  std::vector<tstring> filenames = {LocalTempFilename()};
+  std::vector<std::string> contents = {"123"};
+  TF_ASSERT_OK(
+      CreateTestFiles(filenames, contents, CompressionType::UNCOMPRESSED));
+
+  auto dataset_params = FixedLengthRecordDatasetParams(
+      filenames,
+      /*header_bytes=*/5,
+      /*record_bytes=*/3,
+      /*footer_bytes=*/2,
+      /*buffer_size=*/10,
+      /*compression_type=*/CompressionType::UNCOMPRESSED,
+      /*node_name=*/kNodeName);
+
+  TF_ASSERT_OK(Initialize(dataset_params));
+  bool end_of_sequence = false;
+  std::vector<Tensor> out_tensors;
+  absl::Status s =
+      iterator_->GetNext(iterator_ctx_.get(), &out_tensors, &end_of_sequence);
+  EXPECT_TRUE(absl::IsInvalidArgument(s));
+  EXPECT_THAT(s.message(),
+              ::testing::HasSubstr(
+                  "smaller than the sum of the header (5 bytes) and footer "
+                  "(2 bytes)"));
+}
+
+TEST_F(FixedLengthRecordDatasetOpTest,
+       FileSmallerThanHeaderAndFooterCompressed) {
+  std::vector<tstring> filenames = {LocalTempFilename()};
+  std::vector<std::string> contents = {"123"};
+  TF_ASSERT_OK(CreateTestFiles(filenames, contents, CompressionType::ZLIB));
+
+  auto dataset_params =
+      FixedLengthRecordDatasetParams(filenames,
+                                     /*header_bytes=*/50,
+                                     /*record_bytes=*/3,
+                                     /*footer_bytes=*/2,
+                                     /*buffer_size=*/10,
+                                     /*compression_type=*/CompressionType::ZLIB,
+                                     /*node_name=*/kNodeName);
+
+  TF_ASSERT_OK(Initialize(dataset_params));
+  bool end_of_sequence = false;
+  std::vector<Tensor> out_tensors;
+  absl::Status s =
+      iterator_->GetNext(iterator_ctx_.get(), &out_tensors, &end_of_sequence);
+  EXPECT_TRUE(absl::IsInvalidArgument(s));
+  EXPECT_THAT(s.message(),
+              ::testing::HasSubstr(
+                  "smaller than the sum of the header (50 bytes) and footer "
+                  "(2 bytes)"));
+}
+
 std::vector<IteratorSaveAndRestoreTestCase<FixedLengthRecordDatasetParams>>
 IteratorSaveAndRestoreTestCases() {
   return {
