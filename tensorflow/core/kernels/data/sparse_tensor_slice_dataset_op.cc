@@ -299,6 +299,7 @@ class SparseTensorSliceDatasetOp : public DatasetOpKernel {
     sparse::SparseTensor tensor;
     OP_REQUIRES_OK(ctx, sparse::SparseTensor::Create(*indices, *values, shape,
                                                      std_order, &tensor));
+    OP_REQUIRES_OK(ctx, tensor.IndicesValid());
     *output = new Dataset<T>(ctx, std::move(tensor));
   }
 
