@@ -1,7 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@xla//third_party/rules_python/python:py_library.bzl", "py_library")
 load("@xla//xla/tsl:tsl.bzl", "if_macos", "internal_visibility")
-load("@xla//xla/tsl:tsl.default.bzl", "tsl_pybind_extension")
 load("//tensorflow:tensorflow.bzl", "py_test")
 load("//tensorflow:tensorflow.default.bzl", "cuda_py_strict_test", "get_compatible_with_portable", "tf_python_pybind_extension")
 load("//tensorflow/core/profiler/builds:build_config.bzl", "tf_profiler_copts")
@@ -186,14 +185,16 @@ cc_library(
     ],
 )
 
-tsl_pybind_extension(
+tf_python_pybind_extension(
     name = "_pywrap_profiler_plugin",
     srcs = ["pywrap_profiler_plugin.cc"],
+    enable_stub_generation = True,
     pytype_srcs = [
         "_pywrap_profiler_plugin.pyi",
     ],
     visibility = internal_visibility([
         "//tensorflow/core/profiler:internal",
+        "//tensorflow/python:__pkg__",
         "//tensorflow/python/eager:__pkg__",
         "//tensorflow/python/profiler:__pkg__",
     ]),

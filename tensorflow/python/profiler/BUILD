@@ -26,6 +26,9 @@ py_library(
 py_library(
     name = "profiler_client",
     srcs = ["profiler_client.py"],
+    data = [
+        "//tensorflow/python/profiler/internal:_pywrap_profiler_plugin",
+    ],
     strict_deps = True,
     deps = [
         "//tensorflow/python/framework:errors",
